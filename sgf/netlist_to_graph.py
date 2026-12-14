@@ -22,9 +22,9 @@ import networkx as nx
 import numpy as np
 
 try:
-    from .fp_env import Module, Net, Pin, build_mod_mat
+    from .fp_env import Module, Net, Pin
 except ImportError:  # pragma: no cover - supports direct script-style imports
-    from fp_env import Module, Net, Pin, build_mod_mat
+    from fp_env import Module, Net, Pin
 
 try:  # pragma: no cover - optional ML dependency
     import torch
@@ -304,15 +304,6 @@ def parse_def_net_pins(def_path: os.PathLike[str] | str) -> Dict[str, List[Tuple
             if current is not None:
                 nets[current].extend(re.findall(r"\(\s*(\S+)\s+(\S+)\s*\)", line))
     return {name: pins for name, pins in nets.items() if len({pin[0] for pin in pins}) >= 2}
-
-
-def parse_def_nets(def_path: os.PathLike[str] | str) -> Dict[str, List[str]]:
-    net_pins = parse_def_net_pins(def_path)
-    return {
-        name: list(dict.fromkeys(component for component, _pin_name in pins))
-        for name, pins in net_pins.items()
-        if len({component for component, _pin_name in pins}) >= 2
-    }
 
 
 def ibm_pin_nets_from_lefdef(

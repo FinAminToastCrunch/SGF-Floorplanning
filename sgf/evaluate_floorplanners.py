@@ -14,31 +14,27 @@ from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
 import numpy as np
 
 try:
-    from .generate_fp_traj import REPO_ROOT, build_env, select_graph_data
+    from .generate_fp_traj import build_env, select_graph_data
     from .train_floorplanners import (
         DEFAULT_RUN_DIR,
         DEFAULT_WEIGHTS_DIR,
         PLANNER_CLASSES,
         _jsonable,
         add_dataset_args,
-        auto_graph_encoder_path,
         canonical_planner_name,
         default_d_model,
-        graph_mode_for,
         split_names,
     )
 except ImportError:  # pragma: no cover - direct script execution
-    from generate_fp_traj import REPO_ROOT, build_env, select_graph_data
+    from generate_fp_traj import build_env, select_graph_data
     from train_floorplanners import (
         DEFAULT_RUN_DIR,
         DEFAULT_WEIGHTS_DIR,
         PLANNER_CLASSES,
         _jsonable,
         add_dataset_args,
-        auto_graph_encoder_path,
         canonical_planner_name,
         default_d_model,
-        graph_mode_for,
         split_names,
     )
 
@@ -228,15 +224,6 @@ def build_eval_planner(
     canonical = canonical_planner_name(planner_name)
 
     kwargs: Dict[str, Any] = {"seed": seed_for_init}
-    graph_mode = graph_mode_for(planner_name, args.graph_encoder_mode)
-    if graph_mode:
-        kwargs["graph_encoder_mode"] = graph_mode
-        graph_path = Path(args.graph_encoder_path) if args.graph_encoder_path else None
-        if graph_path is None and not args.no_auto_graph_encoder:
-            graph_path = auto_graph_encoder_path(dataset_name, planner_name, graph_mode)
-        if graph_path is not None:
-            kwargs["graph_encoder_path"] = graph_path
-            kwargs["freeze_loaded_graph_encoder"] = True
 
     d_model = default_d_model(planner_name, args.d_model)
     if d_model is not None and canonical in {"sgf"}:
@@ -529,20 +516,6 @@ def save_floorplan_snapshot_image(
     fig.savefig(pdf_path, bbox_inches="tight", facecolor=fig.get_facecolor())
     plt.close(fig)
     return str(path), str(pdf_path)
-
-
-def save_floorplan_image(
-    env,
-    path: Path,
-    *,
-    title: str,
-    metrics: Optional[Dict[str, Any]] = None,
-    color_map: Optional[Mapping[str, tuple]] = None,
-    style: str = "gothic",
-    show_metrics: bool = False,
-) -> Tuple[str, str]:
-    snapshot = floorplan_snapshot_from_env(env, title=title, metrics=metrics, color_map=color_map)
-    return save_floorplan_snapshot_image(snapshot, path, style=style, show_metrics=show_metrics)
 
 
 def flatten_result(
@@ -843,9 +816,6 @@ def parse_args() -> argparse.Namespace:
         action="store_true",
         help="Add a direct action residual path to the SGF immediate-reward critic head.",
     )
-    parser.add_argument("--graph-encoder-mode", choices=("vgae_static", "vgae_delta", "gat_delta"), default=None)
-    parser.add_argument("--graph-encoder-path", default=None)
-    parser.add_argument("--no-auto-graph-encoder", action="store_true")
     parser.add_argument("--device", default=None)
     parser.add_argument(
         "--seed-for-init",

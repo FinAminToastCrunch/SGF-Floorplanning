@@ -123,32 +123,12 @@ def load_trajectory_buffer(paths: Iterable[Path]) -> TrajectoryBuffer:
     return buffer
 
 
-def graph_mode_for(planner_name: str, explicit_mode: Optional[str]) -> Optional[str]:
-    planner_name = canonical_planner_name(planner_name)
-    if explicit_mode:
-        return explicit_mode
-    if planner_name == "sgf":
-        return "gat_delta"
-    return None
-
-
 def default_d_model(planner_name: str, explicit: Optional[int]) -> Optional[int]:
     planner_name = canonical_planner_name(planner_name)
     if explicit is not None:
         return explicit
     if planner_name == "sgf":
         return 200
-    return None
-
-
-def auto_graph_encoder_path(dataset_name: str, planner_name: str, graph_mode: Optional[str]) -> Optional[Path]:
-    if graph_mode is None:
-        return None
-    canonical = canonical_planner_name(planner_name)
-    candidates = [DEFAULT_WEIGHTS_DIR / f"{dataset_name}_{canonical}_{graph_mode}_graph_encoder.pt"]
-    for path in candidates:
-        if path.exists():
-            return path
     return None
 
 
@@ -185,15 +165,6 @@ def build_planner(args: argparse.Namespace, env, planner_name: str, dataset_name
     canonical = canonical_planner_name(planner_name)
 
     kwargs: Dict[str, Any] = {"seed": args.seed}
-    graph_mode = graph_mode_for(planner_name, args.graph_encoder_mode)
-    if graph_mode:
-        kwargs["graph_encoder_mode"] = graph_mode
-        graph_path = Path(args.graph_encoder_path) if args.graph_encoder_path else None
-        if graph_path is None and not args.no_auto_graph_encoder:
-            graph_path = auto_graph_encoder_path(dataset_name, planner_name, graph_mode)
-        if graph_path is not None:
-            kwargs["graph_encoder_path"] = graph_path
-            kwargs["freeze_loaded_graph_encoder"] = not args.unfreeze_graph_encoder
 
     d_model = default_d_model(planner_name, args.d_model)
     if d_model is not None and canonical in {"sgf"}:
@@ -493,10 +464,6 @@ def parse_args() -> argparse.Namespace:
         action="store_true",
         help="Add a direct action residual path to the SGF immediate-reward critic head.",
     )
-    parser.add_argument("--graph-encoder-mode", choices=("vgae_static", "vgae_delta", "gat_delta"), default=None)
-    parser.add_argument("--graph-encoder-path", default=None)
-    parser.add_argument("--no-auto-graph-encoder", action="store_true")
-    parser.add_argument("--unfreeze-graph-encoder", action="store_true")
     parser.add_argument("--checkpoint", default=None, help="Checkpoint path when training a single planner.")
     parser.add_argument("--no-save-checkpoint", action="store_true")
     parser.add_argument("--resume", action="store_true", help="Resume planner training from the latest training checkpoint.")

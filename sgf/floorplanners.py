@@ -9,7 +9,7 @@ import time
 from contextlib import contextmanager
 from dataclasses import asdict, dataclass, field, is_dataclass
 from pathlib import Path
-from typing import Any, Dict, Iterable, List, Mapping, Optional, Sequence, Tuple, Union
+from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple, Union
 
 import numpy as np
 
@@ -26,11 +26,6 @@ try:  # pragma: no cover - optional graph ML dependency
     from torch_geometric.nn import GATConv
 except Exception:  # pragma: no cover
     GATConv = None
-
-try:  # pragma: no cover - optional graph partition dependency
-    import networkx as nx
-except Exception:  # pragma: no cover
-    nx = None
 
 try:
     from .fp_env import BIG_NEGATIVE_FLOAT, FloorPlanningEnv, TrajectoryBuffer
@@ -50,7 +45,6 @@ except ImportError:  # pragma: no cover - direct script-style imports
     )
 
 
-DEFAULT_MODEL_DIR = Path(__file__).resolve().parent / "runs" / "weights"
 INVALID_RTG_ABS = 1.0e6
 DEPRECATED_THERMAL_METRIC_KEYS = {
     "thermal_penalty",
@@ -277,16 +271,6 @@ def _progress_every(total: int, *, env_var: str, default: int = 1) -> int:
     return max(1, min(max(1, int(total)), int(default)))
 
 
-def _env_int(name: str, default: int) -> int:
-    raw = os.environ.get(name)
-    if raw is None:
-        return int(default)
-    try:
-        return int(raw)
-    except ValueError:
-        return int(default)
-
-
 def _pad_trajectory_batches(
     state_batch: Sequence[Sequence[Any]],
     action_batch: Sequence[Sequence[Any]],
@@ -347,16 +331,6 @@ def _pad_reward_batch(reward_batch: Sequence[Sequence[Any]], seq_len: int) -> np
         rewards.extend([zero_reward.copy() for _ in range(seq_len - len(rewards))])
         padded.append(rewards)
     return np.asarray(padded, dtype=np.float32)
-
-
-def _process_memory_label() -> str:
-    try:
-        import psutil  # type: ignore
-
-        info = psutil.Process(os.getpid()).memory_info()
-        return f" rss={info.rss / (1024 ** 3):.2f}GB vms={info.vms / (1024 ** 3):.2f}GB"
-    except Exception:
-        return ""
 
 
 def _env_training_config(env: Optional[FloorPlanningEnv]) -> Dict[str, Any]:
@@ -486,33 +460,6 @@ def _unwrap_graph(graph: Any) -> Any:
     return current
 
 
-def graph_summary_features(graphs: Any, batch_size: int, seq_len: int, feature_dim: int = 4) -> np.ndarray:
-    """Legacy mean-pool graph summary kept for quick non-neural diagnostics."""
-
-    out = np.zeros((batch_size, seq_len, feature_dim), dtype=np.float32)
-    if graphs is None:
-        return out
-
-    for b in range(batch_size):
-        batch_graphs = graphs[b] if b < len(graphs) else []
-        if not isinstance(batch_graphs, list):
-            batch_graphs = [batch_graphs]
-        for t in range(seq_len):
-            graph = _unwrap_graph(batch_graphs[t] if t < len(batch_graphs) else None)
-            x = getattr(graph, "x", None)
-            if x is None:
-                continue
-            arr = _to_numpy(x).astype(np.float32)
-            if arr.size == 0:
-                continue
-            if arr.ndim == 1:
-                arr = arr.reshape(1, -1)
-            summary = np.nan_to_num(arr.mean(axis=0), nan=0.0, posinf=0.0, neginf=0.0)
-            n = min(feature_dim, summary.shape[0])
-            out[b, t, :n] = summary[:n]
-    return out
-
-
 def infer_stop_reason(env: FloorPlanningEnv) -> str:
     if env.Nplaced == 0:
         return "all_modules_placed"
@@ -521,68 +468,6 @@ def infer_stop_reason(env: FloorPlanningEnv) -> str:
     if env.get_num_legal_actions() == 0:
         return "no_legal_action"
     return "done"
-
-
-def flatten_xyz(x: int, y: int, z: int, grid_size: int, layers: int) -> int:
-    return int(np.ravel_multi_index((int(x), int(y), int(z)), (grid_size, grid_size, layers)))
-
-
-def unflatten_xyz(flat: int, grid_size: int, layers: int) -> Tuple[int, int, int]:
-    x, y, z = np.unravel_index(int(flat), (grid_size, grid_size, layers))
-    return int(x), int(y), int(z)
-
-
-def actions_to_flat_xyz(actions: np.ndarray, grid_size: int, layers: int) -> np.ndarray:
-    """Convert SGF action vectors ``[module, orient, x, y, z]`` to xyz indices.
-
-    The notebook trajectories store x/y/z scaled to [0, 1].  Dummy actions use
-    negative values; those map to the null token ``grid_size*grid_size*layers``.
-    """
-
-    arr = np.asarray(actions, dtype=np.float32)
-    out_shape = arr.shape[:-1]
-    flat = np.full(out_shape, grid_size * grid_size * layers, dtype=np.int64)
-    if arr.size == 0:
-        return flat
-
-    xyz = arr[..., 2:5]
-    valid = np.all(xyz >= 0.0, axis=-1)
-    if not np.any(valid):
-        return flat
-
-    x = np.rint(xyz[..., 0] * max(1, grid_size - 1)).astype(np.int64)
-    y = np.rint(xyz[..., 1] * max(1, grid_size - 1)).astype(np.int64)
-    z = np.rint(xyz[..., 2] * max(1, layers - 1)).astype(np.int64)
-    x = np.clip(x, 0, grid_size - 1)
-    y = np.clip(y, 0, grid_size - 1)
-    z = np.clip(z, 0, layers - 1)
-    flat[valid] = np.ravel_multi_index((x[valid], y[valid], z[valid]), (grid_size, grid_size, layers))
-    return flat
-
-
-def flat_xyz_to_scaled(flat_xyz: int, grid_size: int, layers: int) -> np.ndarray:
-    x, y, z = unflatten_xyz(flat_xyz, grid_size, layers)
-    return np.asarray(
-        [
-            x / max(1, grid_size - 1),
-            y / max(1, grid_size - 1),
-            z / max(1, layers - 1),
-        ],
-        dtype=np.float32,
-    )
-
-
-def compose_total_action(env: FloorPlanningEnv, selected: Tuple[int, int], xyz_scaled: Sequence[float]) -> int:
-    module_idx, orientation = int(selected[0]), int(selected[1])
-    if module_idx < 0 or orientation < 0:
-        return -1
-    x = int(round(float(xyz_scaled[0]) * max(1, env.gridSize - 1)))
-    y = int(round(float(xyz_scaled[1]) * max(1, env.gridSize - 1)))
-    z = int(round(float(xyz_scaled[2]) * max(1, env.fp_layers - 1)))
-    x = max(0, min(env.gridSize - 1, x))
-    y = max(0, min(env.gridSize - 1, y))
-    z = max(0, min(env.fp_layers - 1, z))
-    return env.tuple_to_action(module_idx, orientation, x, y, z)
 
 
 @dataclass
@@ -597,9 +482,6 @@ class PlannerResult:
     placements: Dict[str, Tuple[int, int, int, int]] = field(default_factory=dict)
     metrics: Dict[str, Any] = field(default_factory=dict)
     elapsed_sec: float = 0.0
-
-    def to_dict(self) -> Dict[str, Any]:
-        return _jsonable(asdict(self))
 
 
 @dataclass
@@ -668,10 +550,6 @@ class NormalizationStats:
         scale = self.rtg_scale.reshape(1, 1, -1)
         return np.nan_to_num(arr[..., :3] / scale, nan=0.0, posinf=1.0, neginf=-1.0)
 
-    def legal_binary(self, legal_action_mask: np.ndarray) -> np.ndarray:
-        mask = np.asarray(legal_action_mask, dtype=np.float32)
-        return (mask > BIG_NEGATIVE_FLOAT / 10.0).astype(np.float32)
-
 
 def prepare_online_state(state: Sequence[Any], normalizer: Optional[NormalizationStats] = None):
     grids = np.asarray([[_to_numpy(state[0])]], dtype=np.float32)
@@ -682,99 +560,6 @@ def prepare_online_state(state: Sequence[Any], normalizer: Optional[Normalizatio
         grids = normalizer.normalize_grid(grids)
         mod_feats = normalizer.normalize_module_features(mod_feats)
     return grids, [[state[1]]], mod_feats, legal_masks, action_reps, [[state[5]]]
-
-
-class BaseFloorplanner:
-    name = "base"
-
-    def select_action(self, env: FloorPlanningEnv, state: Sequence[Any], **kwargs) -> int:
-        raise NotImplementedError
-
-    def place(
-        self,
-        env: FloorPlanningEnv,
-        *,
-        seed: Optional[int] = None,
-        collect_trajectory: bool = False,
-        verbose: bool = False,
-        **kwargs,
-    ) -> PlannerResult:
-        state = env.hard_reset(seed=seed)
-        done = False
-        score = np.asarray([0.0, 0.0, 0.0], dtype=np.float32)
-        actions: List[int] = []
-        rewards: List[np.ndarray] = []
-        trajectory: Optional[List[dict]] = [] if collect_trajectory else None
-        start = time.time()
-        stop_reason = "done"
-
-        if trajectory is not None:
-            trajectory.append(
-                {
-                    "time_step": 0.0,
-                    "state": copy.deepcopy(state),
-                    "grid_diff": np.asarray(state[0]).copy(),
-                    "action": np.asarray([-1, -1, -1, -1, -1], dtype=np.float32),
-                    "reward": score.copy(),
-                    "done": 0.0,
-                    "metrics": _active_metrics(env.last_metrics),
-                }
-            )
-
-        while not done:
-            previous_grid = np.asarray(state[0]).copy()
-            action = self.select_action(env, state, **kwargs)
-            if action < 0:
-                done = True
-                stop_reason = "planner_returned_no_action"
-                break
-            next_state, reward, done, info = env.step(action)
-            reward_arr = np.asarray(reward, dtype=np.float32)
-            score += reward_arr
-            actions.append(int(action))
-            rewards.append(reward_arr)
-
-            if trajectory is not None:
-                diff_grid = np.asarray(next_state[0]) - previous_grid
-                trajectory.append(
-                    {
-                        "time_step": float(env.numSteps),
-                        "state": copy.deepcopy(next_state),
-                        "grid_diff": diff_grid.copy(),
-                        "action": np.asarray(env.oneDtoND(action, scaled=True), dtype=np.float32),
-                        "reward": reward_arr,
-                        "done": 1.0 if done else 0.0,
-                        "metrics": _active_metrics(info.get("metrics", env.last_metrics)),
-                    }
-                )
-            state = next_state
-            if done:
-                stop_reason = infer_stop_reason(env)
-            if verbose:
-                print(
-                    f"[{self.name}] step={env.numSteps} reward={reward_arr.tolist()} "
-                    f"hpwl={env.last_metrics.hpwl:.3f}",
-                    flush=True,
-                )
-
-        placements = {
-            name: (placement.orientation, placement.x, placement.y, placement.z)
-            for name, placement in env.placements.items()
-        }
-        if trajectory is not None:
-            trajectory[0]["reward"] = score.copy()
-        return PlannerResult(
-            planner=self.name,
-            done=bool(done),
-            stop_reason=stop_reason,
-            score=score,
-            actions=actions,
-            rewards=rewards,
-            trajectory=trajectory,
-            placements=placements,
-            metrics=_active_metrics(env.last_metrics),
-            elapsed_sec=time.time() - start,
-        )
 
 
 if torch is not None:
@@ -856,52 +641,6 @@ if torch is not None:
             return self.activation(out) if self.activation is not None else out
 
 
-    class VGAEGraphEncoder(nn.Module):
-        """VGAE-style GCN encoder from the SGF graph encoder."""
-
-        def __init__(self, input_dim: int = 4, hidden_dim: int = 32, out_dim: int = 32):
-            super().__init__()
-            self.base_gcn = DenseGraphConv(input_dim, hidden_dim, activation=F.relu)
-            self.gcn_mean = DenseGraphConv(hidden_dim, out_dim, activation=None)
-            self.gcn_logstd = DenseGraphConv(hidden_dim, out_dim, activation=None)
-
-        def encode(
-            self,
-            x: torch.Tensor,
-            edge_index: torch.Tensor,
-            *,
-            sample: bool = False,
-            return_stats: bool = False,
-        ):
-            hidden = self.base_gcn(x, edge_index)
-            mean = self.gcn_mean(hidden, edge_index)
-            logstd = torch.clamp(self.gcn_logstd(hidden, edge_index), min=-20.0, max=20.0)
-            if sample:
-                z = torch.randn_like(mean) * torch.exp(logstd) + mean
-            else:
-                z = mean
-            if return_stats:
-                return z, mean, logstd
-            return z
-
-        @staticmethod
-        def dot_product_decode(z: torch.Tensor) -> torch.Tensor:
-            return torch.sigmoid(z @ z.t())
-
-        def reconstruction_loss(self, x: torch.Tensor, edge_index: torch.Tensor) -> torch.Tensor:
-            z, mean, logstd = self.encode(x, edge_index, sample=True, return_stats=True)
-            adj_pred = self.dot_product_decode(z)
-            adj_label = _dense_adj_from_edge_index(edge_index, x.shape[0], x.device)
-            adj_label = (adj_label > 0.0).float()
-            positives = adj_label.sum().clamp(min=1.0)
-            negatives = (adj_label.numel() - positives).clamp(min=1.0)
-            weight = torch.ones_like(adj_label)
-            weight[adj_label > 0.0] = negatives / positives
-            recon = F.binary_cross_entropy(adj_pred.reshape(-1), adj_label.reshape(-1), weight=weight.reshape(-1))
-            kl = -0.5 * torch.mean(1.0 + 2.0 * logstd - mean.pow(2) - torch.exp(2.0 * logstd))
-            return recon + kl
-
-
     class GraphSequenceEncoder(nn.Module):
         """Encode SGF graph states over time."""
 
@@ -911,7 +650,6 @@ if torch is not None:
             normalizer: NormalizationStats,
             out_dim: int,
             input_dim: int = 4,
-            mode: str = "gat_delta",
             heads: int = 4,
             dropout: float = 0.1,
             reference_graph: Any = None,
@@ -921,20 +659,10 @@ if torch is not None:
             self.normalizer = normalizer
             self.out_dim = int(out_dim)
             self.input_dim = int(input_dim)
-            self.mode = mode
             self.reference_graph = reference_graph
             self.pool = pool
 
-            hidden_dim = max(32, self.out_dim)
-            if mode.startswith("vgae"):
-                self.encoder = VGAEGraphEncoder(input_dim=input_dim, hidden_dim=hidden_dim, out_dim=self.out_dim)
-                self.post = nn.Sequential(
-                    nn.Linear(self.out_dim, max(self.out_dim, 64)),
-                    nn.ReLU(),
-                    nn.Linear(max(self.out_dim, 64), self.out_dim),
-                    nn.Tanh(),
-                )
-            elif GATConv is not None:
+            if GATConv is not None:
                 self.encoder = GATConv(
                     in_channels=input_dim,
                     out_channels=self.out_dim,
@@ -960,14 +688,12 @@ if torch is not None:
             )
             if x is None or edge_index is None:
                 return None
-            if self.mode.startswith("vgae"):
-                return self.encoder.encode(x, edge_index, sample=False)
             return self.encoder(x, edge_index)
 
         def _pool_nodes(self, nodes: torch.Tensor) -> torch.Tensor:
             if nodes.numel() == 0:
                 return torch.zeros(self.out_dim, dtype=torch.float32, device=self._device())
-            if self.pool == "mean" or self.mode.startswith("vgae"):
+            if self.pool == "mean":
                 return nodes.mean(dim=0)
             return nodes.sum(dim=0)
 
@@ -985,12 +711,6 @@ if torch is not None:
                 return encoded_cache[key]
 
             fallback_graph = self._fallback_graph(graphs)
-            if self.mode.startswith("vgae_static"):
-                nodes = encode_cached(fallback_graph)
-                pooled = torch.zeros(self.out_dim, dtype=torch.float32, device=device) if nodes is None else self._pool_nodes(nodes)
-                pooled = self.post(pooled.reshape(1, -1)).reshape(-1)
-                return pooled.reshape(1, 1, -1).repeat(batch_size, seq_len, 1)
-
             reference_nodes = encode_cached(fallback_graph)
             if isinstance(graphs, list) and len(graphs) == 1 and batch_size > 1:
                 graph_batches: Any = [graphs[0]] * batch_size
@@ -1014,96 +734,6 @@ if torch is not None:
                     timestep_embeddings.append(self.post(pooled.reshape(1, -1)).reshape(-1))
                 embeddings.append(torch.stack(timestep_embeddings, dim=0))
             return torch.stack(embeddings, dim=0)
-
-        def reconstruction_loss(self, graph: Any = None) -> Optional[torch.Tensor]:
-            if not self.mode.startswith("vgae"):
-                return None
-            graph = graph if graph is not None else self.reference_graph
-            x, edge_index = _graph_to_tensors(
-                graph,
-                normalizer=self.normalizer,
-                input_dim=self.input_dim,
-                device=self._device(),
-            )
-            if x is None or edge_index is None:
-                return None
-            return self.encoder.reconstruction_loss(x, edge_index)
-
-        def train_reconstruction(
-            self,
-            *,
-            graph: Any = None,
-            num_epochs: int = 100,
-            learning_rate: float = 1e-3,
-            weight_decay: float = 0.01,
-            warmup_fraction: float = 0.05,
-        ) -> List[float]:
-            """Train the VGAE-style graph encoder with SGF notebook reconstruction loss."""
-
-            losses: List[float] = []
-            if self.reconstruction_loss(graph) is None:
-                return losses
-            optimizer = _make_adamw(self, learning_rate=learning_rate, weight_decay=weight_decay)
-            scheduler = _WarmupCosineLR(
-                optimizer,
-                total_steps=max(1, int(num_epochs)),
-                warmup_fraction=warmup_fraction,
-            )
-            self.train()
-            for _epoch in range(num_epochs):
-                loss = self.reconstruction_loss(graph)
-                if loss is None:
-                    break
-                optimizer.zero_grad()
-                loss.backward()
-                optimizer.step()
-                scheduler.step()
-                losses.append(float(loss.detach().cpu().item()))
-            return losses
-
-        def set_frozen(self, frozen: bool = True) -> "GraphSequenceEncoder":
-            for param in self.parameters():
-                param.requires_grad_(not frozen)
-            if frozen:
-                self.eval()
-            return self
-
-        def save_pretrained(
-            self,
-            path: os.PathLike[str] | str,
-            *,
-            metadata: Optional[Dict[str, Any]] = None,
-        ) -> str:
-            target = Path(path)
-            target.parent.mkdir(parents=True, exist_ok=True)
-            payload = {
-                "graph_encoder": self.state_dict(),
-                "config": {
-                    "input_dim": self.input_dim,
-                    "out_dim": self.out_dim,
-                    "mode": self.mode,
-                    "pool": self.pool,
-                },
-                "normalizer": asdict(self.normalizer),
-                "metadata": _jsonable(metadata or {}),
-            }
-            torch.save(payload, target)
-            return str(target)
-
-        def load_pretrained(
-            self,
-            path: os.PathLike[str] | str,
-            *,
-            freeze: bool = True,
-            strict: bool = True,
-        ) -> Dict[str, Any]:
-            payload = torch.load(path, map_location=self._device())
-            state = payload.get("graph_encoder", payload.get("state_dict", payload))
-            self.load_state_dict(state, strict=strict)
-            if freeze:
-                self.set_frozen(True)
-            return payload
-
 
     class _GridEncoder(nn.Module):
         def __init__(self, in_channels: int, out_dim: int, pool_hw: int = 6):
@@ -1134,7 +764,6 @@ if torch is not None:
             n_layers: int = 3,
             n_heads: int = 4,
             dropout: float = 0.1,
-            graph_encoder_mode: str = "gat_delta",
         ):
             super().__init__()
             self.env = env
@@ -1146,7 +775,6 @@ if torch is not None:
             self.graph_encoder = GraphSequenceEncoder(
                 normalizer=normalizer,
                 out_dim=part,
-                mode=graph_encoder_mode,
                 heads=n_heads,
                 dropout=dropout,
                 reference_graph=getattr(env, "fp_graph", None),
@@ -1234,7 +862,6 @@ if torch is not None:
             n_layers: int = 3,
             n_heads: int = 4,
             dropout: float = 0.1,
-            graph_encoder_mode: str = "gat_delta",
             immediate_reward_head: bool = False,
             action_residual_head: bool = False,
         ):
@@ -1251,7 +878,6 @@ if torch is not None:
             self.graph_encoder = GraphSequenceEncoder(
                 normalizer=normalizer,
                 out_dim=part,
-                mode=graph_encoder_mode,
                 heads=n_heads,
                 dropout=dropout,
                 reference_graph=getattr(env, "fp_graph", None),
@@ -1382,7 +1008,6 @@ if torch is not None:
             n_layers: int = 3,
             n_heads: int = 4,
             dropout: float = 0.1,
-            graph_encoder_mode: str = "gat_delta",
         ):
             super().__init__()
             self.env = env
@@ -1395,7 +1020,6 @@ if torch is not None:
             self.graph_encoder = GraphSequenceEncoder(
                 normalizer=normalizer,
                 out_dim=part,
-                mode=graph_encoder_mode,
                 heads=n_heads,
                 dropout=dropout,
                 reference_graph=getattr(env, "fp_graph", None),
@@ -1614,7 +1238,7 @@ class TorchPlannerMixin:
         return self
 
 
-class SGFPlanner(BaseFloorplanner, TorchPlannerMixin):
+class SGFPlanner(TorchPlannerMixin):
     """Actor + nearest-legal-action planner inspired by the SGF notebooks."""
 
     name = "sgf"
@@ -1644,9 +1268,6 @@ class SGFPlanner(BaseFloorplanner, TorchPlannerMixin):
         critic_action_residual: bool = False,
         train_value_head: Optional[bool] = None,
         use_critic_after_training: bool = True,
-        graph_encoder_mode: str = "gat_delta",
-        graph_encoder_path: Optional[os.PathLike[str] | str] = None,
-        freeze_loaded_graph_encoder: bool = True,
         device: Optional[str] = None,
         seed: Optional[int] = None,
     ):
@@ -1665,7 +1286,6 @@ class SGFPlanner(BaseFloorplanner, TorchPlannerMixin):
             d_model=d_model,
             n_layers=n_layers,
             n_heads=n_heads,
-            graph_encoder_mode=graph_encoder_mode,
         ).to(self.device)
         self.critic = SGFCriticNet(
             env,
@@ -1673,7 +1293,6 @@ class SGFPlanner(BaseFloorplanner, TorchPlannerMixin):
             d_model=d_model,
             n_layers=n_layers,
             n_heads=n_heads,
-            graph_encoder_mode=graph_encoder_mode,
             immediate_reward_head=critic_immediate_reward_head,
             action_residual_head=critic_action_residual,
         ).to(self.device)
@@ -1683,10 +1302,7 @@ class SGFPlanner(BaseFloorplanner, TorchPlannerMixin):
             d_model=d_model,
             n_layers=n_layers,
             n_heads=n_heads,
-            graph_encoder_mode=graph_encoder_mode,
         ).to(self.device)
-        if graph_encoder_path is not None:
-            self.load_graph_encoder(graph_encoder_path, freeze=freeze_loaded_graph_encoder)
         self.learning_rate = float(learning_rate)
         self.critic_learning_rate = float(critic_learning_rate)
         self.weight_decay = float(weight_decay)
@@ -1872,58 +1488,6 @@ class SGFPlanner(BaseFloorplanner, TorchPlannerMixin):
                 )
         self.critic_trained = bool(state.get("critic_trained", True))
         self.value_trained = bool(state.get("value_trained", "value" in state))
-
-    def freeze_graph_encoder(self, frozen: bool = True) -> "SGFPlanner":
-        self.actor.graph_encoder.set_frozen(frozen)
-        self.critic.graph_encoder.set_frozen(frozen)
-        self.value_net.graph_encoder.set_frozen(frozen)
-        return self
-
-    def save_graph_encoder(
-        self,
-        path: Optional[os.PathLike[str] | str] = None,
-        *,
-        metadata: Optional[Dict[str, Any]] = None,
-    ) -> str:
-        target = Path(path) if path is not None else DEFAULT_MODEL_DIR / f"{self.name}_graph_encoder.pt"
-        return self.actor.graph_encoder.save_pretrained(
-            target,
-            metadata={
-                "planner": self.name,
-                "dataset": getattr(self.env, "dataset_name", None),
-                **(metadata or {}),
-            },
-        )
-
-    def load_graph_encoder(
-        self,
-        path: os.PathLike[str] | str,
-        *,
-        freeze: bool = True,
-        strict: bool = True,
-    ) -> Dict[str, Any]:
-        payload = self.actor.graph_encoder.load_pretrained(path, freeze=freeze, strict=strict)
-        self.critic.graph_encoder.load_pretrained(path, freeze=freeze, strict=strict)
-        self.value_net.graph_encoder.load_pretrained(path, freeze=freeze, strict=strict)
-        return payload
-
-    def pretrain_graph_encoder(
-        self,
-        num_epochs: int = 100,
-        learning_rate: float = 1e-3,
-        *,
-        save_path: Optional[os.PathLike[str] | str] = None,
-        freeze_after: bool = True,
-    ) -> List[float]:
-        losses = self.actor.graph_encoder.train_reconstruction(
-            num_epochs=num_epochs,
-            learning_rate=learning_rate,
-        )
-        if save_path is not None:
-            self.save_graph_encoder(save_path, metadata={"num_epochs": num_epochs, "final_loss": losses[-1] if losses else None})
-        if freeze_after and losses:
-            self.freeze_graph_encoder(True)
-        return losses
 
     def fit_rtg_scale_from_trajectories(self, trajectories) -> np.ndarray:
         """Use the offline RTG distribution for SGF prompt/critic normalization."""

@@ -385,11 +385,6 @@ class FloorPlanningEnv(gym.Env if gym is not None else object):
     def name_to_obj(self, name: str) -> Tuple[int, Module]:
         return self.name_to_index(name), self.module_by_name[name]
 
-    def nameToIndex(self, name: str) -> int:
-        return self.name_to_index(name)
-
-    def nameToObj(self, name: str) -> Tuple[int, Module]:
-        return self.name_to_obj(name)
 
     def action_to_tuple(self, action: int, scaled: bool = False) -> Tuple[int, int, float, float, float]:
         shape = (self.N_modules, 2, self.gridSize, self.gridSize, self.fp_layers)
@@ -430,16 +425,6 @@ class FloorPlanningEnv(gym.Env if gym is not None else object):
         x0, x1, y0, y1 = self.footprint_bounds(module, orientation, x, y)
         return x0 >= 0 and y0 >= 0 and x1 <= self.gridSize and y1 <= self.gridSize
 
-    def boundaryCheck(self, x: int, y: int, h0: int, w0: int) -> bool:
-        x0, x1 = self._span_bounds(x, w0)
-        y0, y1 = self._span_bounds(y, h0)
-        return x0 >= 0 and y0 >= 0 and x1 <= self.gridSize and y1 <= self.gridSize
-
-    def cannonicalize(self, lst: Optional[Sequence[Sequence[object]]] = None) -> np.ndarray:
-        if lst is None:
-            lst = self.nameGrid
-        order_index = {key: index for index, key in enumerate(self.modNamesIDX)}
-        return np.array(sorted(lst, key=lambda x: order_index.get(x[0], float("inf"))), dtype=object)
 
     def reset(self, seed: Optional[int] = None, options: Optional[Mapping[str, object]] = None):
         if gym is not None:
@@ -483,8 +468,6 @@ class FloorPlanningEnv(gym.Env if gym is not None else object):
         self.resetCount = 0
         return obs
 
-    def hardReset(self, this_seed: Optional[int] = None, options: Optional[Mapping[str, object]] = None):
-        return self.hard_reset(seed=this_seed, options=options)
 
     def _place_fixed_module(self, module: Module) -> None:
         if module.fixed_position is None:
@@ -631,8 +614,6 @@ class FloorPlanningEnv(gym.Env if gym is not None else object):
             self.heat_map = snapshot["heat_map"]
             self.last_metrics = snapshot["last_metrics"]
 
-    def ppa(self, legal: bool = True, ND_reward: bool = True):
-        return self.reward_vector(legal=legal, nd_reward=ND_reward)
 
     def compute_manhattan_proxy(self) -> Tuple[float, float]:
         proxy = 0.0
@@ -1150,8 +1131,6 @@ class FloorPlanningEnv(gym.Env if gym is not None else object):
 
         self.graphSoFar = Data(x=x, edge_index=new_edges)
 
-    def updateGraphSoFar(self) -> None:
-        self.update_graph_so_far()
 
     def compute_metrics(self) -> MetricSnapshot:
         proxy, max_proxy = self.compute_manhattan_proxy()
@@ -1220,8 +1199,6 @@ class FloorPlanningEnv(gym.Env if gym is not None else object):
         target = self.illegal_action_mask if mask is None else mask
         return int(np.sum(target > BIG_NEGATIVE_FLOAT / 10.0))
 
-    def get_illegal_action_mask(self) -> np.ndarray:
-        return self.illegal_action_mask.copy()
 
     def get_module_mask(self):
         if torch is not None:
@@ -1237,8 +1214,6 @@ class FloorPlanningEnv(gym.Env if gym is not None else object):
                     module_mask[mod_idx, orientation] = BIG_NEGATIVE_FLOAT
         return module_mask
 
-    def getModuleMask(self):
-        return self.get_module_mask()
 
     def get_placement_mask(self, selected_module: int, orientation: int):
         position_mask = self.illegal_action_mask[selected_module, orientation].copy()
@@ -1260,8 +1235,6 @@ class FloorPlanningEnv(gym.Env if gym is not None else object):
         wl_mask = self._wire_proxy_mask(selected_module)
         return position_mask, copy.deepcopy(action_reps), wl_mask, features
 
-    def getPlacementMask(self, selected_module: int, orientation: int):
-        return self.get_placement_mask(selected_module, orientation)
 
     def _wire_proxy_mask(self, selected_module: int) -> np.ndarray:
         xt = np.arange(self.gridSize)
@@ -1321,8 +1294,6 @@ class FloorPlanningEnv(gym.Env if gym is not None else object):
             for orientation in (0, 1):
                 self.update_illegal_action_mask(mod_idx, orientation)
 
-    def updateIllegalActionMaskFull(self) -> None:
-        self.update_illegal_action_mask_full()
 
     def update_illegal_action_mask(self, mod_idx: int, orientation: int) -> None:
         self.illegal_action_mask[mod_idx, orientation] = 0.0
@@ -1373,8 +1344,6 @@ class FloorPlanningEnv(gym.Env if gym is not None else object):
                     if self._candidate_raw_overlap(module, orientation, x, y, z):
                         self.illegal_action_mask[mod_idx, orientation, x, y, z] = BIG_NEGATIVE_FLOAT
 
-    def updateIllegalActionMask(self, mod: int, orientation: int) -> None:
-        self.update_illegal_action_mask(mod, orientation)
 
     def get_observation(self):
         g3d = np.reshape(self.grid, (1, self.fp_layers, self.gridSize, self.gridSize))
@@ -1391,8 +1360,6 @@ class FloorPlanningEnv(gym.Env if gym is not None else object):
         grid_with_wire = np.concatenate((g3d, dummy_wire), axis=0)
         return [grid_with_wire, self.graphSoFar, dummy_features, dummy_mask, self.all_action_representations, (-1, -1)]
 
-    def _get_obs(self):
-        return self.get_observation()
 
     def active_metrics_dict(self) -> Dict[str, object]:
         return {key: getattr(self.last_metrics, key) for key in ACTIVE_METRIC_FIELDS}
@@ -1414,8 +1381,6 @@ class FloorPlanningEnv(gym.Env if gym is not None else object):
             "vertical_wirelength_proxy": self.last_metrics.vertical_wirelength_proxy,
         }
 
-    def _get_info(self) -> Dict[str, object]:
-        return self.get_info()
 
     def render_grid_3d(self, border_width: int = 2, scale: int = 1):
         rendered = np.zeros(
@@ -1445,9 +1410,6 @@ class FloorPlanningEnv(gym.Env if gym is not None else object):
             self.heat_map,
         )
 
-    def renderGrid3D(self, bw: int = 2, scale: int = 1):
-        return self.render_grid_3d(border_width=bw, scale=scale)
-
 
 class TrajectoryBuffer:
     """Small trajectory container from the SGF notebooks."""
@@ -1462,8 +1424,6 @@ class TrajectoryBuffer:
     def add_trajectory(self, trajectory: list) -> None:
         self.trajectories.append(trajectory)
 
-    def get_trajectories(self) -> List[list]:
-        return self.trajectories
 
     def save(self, name: str, overwrite: bool = False) -> str:
         if self.save_path is None:
@@ -1487,11 +1447,6 @@ class TrajectoryBuffer:
             self.trajectories = pickle.load(handle)
         return self.trajectories
 
-    def compute_online_rtg(self, step_returns, target_returns=None) -> None:
-        assert self.online is True
-        if target_returns is not None:
-            trajectory = self.trajectories[-1]
-            trajectory[0]["reward_to_go"] = target_returns
 
     def compute_reward_to_go(self) -> None:
         for trajectory in self.trajectories:
@@ -1594,8 +1549,3 @@ class TrajectoryBuffer:
         exp_returns = np.exp(scaled)
         denom = np.sum(exp_returns)
         return exp_returns / denom if denom > 0 else np.ones_like(exp_returns) / len(exp_returns)
-
-    def sort_trajectories_by_importance(self, metric: int = 0, temperature: float = 1.0) -> None:
-        weights = self.compute_prioritization_weights(metric=metric, temperature=temperature)
-        order = np.argsort(weights)[::-1]
-        self.trajectories = [self.trajectories[i] for i in order]
